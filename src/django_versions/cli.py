@@ -11,7 +11,7 @@ from rich.table import Table
 from django_versions.config import console
 from django_versions.db import TABLES, connect
 from django_versions.releases import checkout, releases
-from django_versions.reports import describe_change, resolve_version, values
+from django_versions.reports import describe_change, resolve_version, spans, values
 from django_versions.scanning import scan
 
 app = typer.Typer(
@@ -21,9 +21,7 @@ app = typer.Typer(
 )
 
 
-TableName = typer.Argument(
-    help="global_settings, setting_counts, probe_counts or usage_counts"
-)
+TableName = typer.Argument(help="global_settings, settings_used, probes or usage")
 
 
 def check_table(table: str) -> str:
@@ -70,17 +68,58 @@ def introduced_command(
     check_table(table)
     rows = connect().execute(
         f"""
-        SELECT i.name, i.first_version, i.first_feature_release, i.last_version, i.removed
+        SELECT i.name, i.first_version, i.first_feature_release, i.removed_in
         FROM {table}_introduced i
         JOIN versions f ON f.version = i.first_version
         ORDER BY f.sort_key, i.name
         """
     )
-    out = Table("first", "feature release", "name", "removed after", title=table)
-    for name, first, feature, last, removed in rows:
+    out = Table("first", "feature release", "name", "removed in", title=table)
+    for name, first, feature, removed_in in rows:
         out.add_row(
-            first, feature or "-", escape(name), f"[red]{last}[/]" if removed else ""
+            first,
+            feature or "-",
+            escape(name),
+            f"[red]{removed_in}[/]" if removed_in else "",
         )
+    console.print(out)
+
+
+@app.command("find")
+def find_command(
+    name: str,
+    version: Annotated[
+        str | None, typer.Option(help="also say whether it's in this version")
+    ] = None,
+) -> None:
+    """When NAME was added and removed, in every table that has it."""
+    db = connect()
+    label = dict(db.execute("SELECT sort_key, version FROM versions"))
+    keys = sorted(label)
+    version_key = None
+    out = Table("table", "added in", "removed in", "present", title=escape(name))
+    if version:
+        version = resolve_version(db, version)
+        version_key = next(key for key, value in label.items() if value == version)
+        out.add_column(version)
+    for table, data_table in TABLES.items():
+        stretches = spans(db, data_table, name)
+        for index, (lo, hi) in enumerate(stretches):
+            removed_in = next((label[key] for key in keys if key > hi), "")
+            row = [
+                table if index == 0 else "",
+                label[lo],
+                f"[red]{removed_in}[/]" if removed_in else "",
+                f"{label[lo]} … {label[hi]}" if lo != hi else label[lo],
+            ]
+            if version_key is not None:
+                row.append("[green]yes[/]" if lo <= version_key <= hi else "")
+            out.add_row(*row)
+        if stretches:
+            out.add_section()
+    if not out.row_count:
+        console.print(f"[yellow]{escape(name)} isn't in any scanned version.[/]")
+        raise typer.Exit(1)
     console.print(out)
 
 
@@ -89,21 +128,12 @@ def history_command(name: str) -> None:
     """First patch in each feature release that has NAME."""
     db = connect()
     out = Table("table", "series", "from", title=escape(name))
-    for table, data_table in TABLES.items():
-        # Straight off the (name_id, lo) key: each range starts at a release.
+    for table in TABLES:
         rows = db.execute(
-            f"""
-            SELECT v.series, v.version
-            FROM {data_table} d JOIN versions v ON v.sort_key = d.lo
-            WHERE d.name_id = (SELECT id FROM names WHERE name = ?)
-            ORDER BY d.lo
-            """,
+            f"SELECT series, first_version FROM {table}_by_series "
+            "WHERE name = ? ORDER BY sort_key",
             (name,),
         ).fetchall()
-        firsts: dict[str, str] = {}
-        for series, version in rows:
-            firsts.setdefault(series, version)
-        rows = list(firsts.items())
         for index, (series, first) in enumerate(rows):
             out.add_row(table if index == 0 else "", series, first)
         if rows:
@@ -132,17 +162,6 @@ def diff_command(
         before, after = values(db, table, old), values(db, table, new)
         added = sorted(after.keys() - before.keys())
         removed = sorted(before.keys() - after.keys())
-
-        if table == "probe_counts":
-            out = Table("probe", old, new, "change", title=table)
-            for name in sorted(before.keys() | after.keys()):
-                a, b = before.get(name, 0), after.get(name, 0)
-                if a != b:
-                    style = "green" if b > a else "red"
-                    out.add_row(escape(name), str(a), str(b), f"[{style}]{b - a:+}[/]")
-            if out.row_count:
-                console.print(out)
-            continue
 
         out = Table("", "name", "detail", title=table)
         for name in added:

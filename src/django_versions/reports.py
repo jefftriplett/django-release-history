@@ -49,7 +49,29 @@ def resolve_version(db: sqlite3.Connection, value: str) -> str:
 
 
 def values(db: sqlite3.Connection, table: str, version: str) -> dict[str, object]:
-    column = "default_value" if table == "global_settings" else "count"
+    """Name -> default value (global_settings) or None, for one version."""
+    column = "default_value" if table == "global_settings" else "NULL"
     return dict(
         db.execute(f"SELECT name, {column} FROM {table} WHERE version = ?", (version,))
     )
+
+
+def spans(db: sqlite3.Connection, data_table: str, name: str) -> list[tuple[int, int]]:
+    """(first, last) sort_keys of each unbroken stretch of releases with NAME.
+
+    Stored ranges also end where a default changes, so neighbouring ranges are
+    merged when nothing was scanned between them.
+    """
+    keys = [key for (key,) in db.execute("SELECT sort_key FROM versions ORDER BY 1")]
+    position = {key: index for index, key in enumerate(keys)}
+    merged: list[list[int]] = []
+    for lo, hi in db.execute(
+        f"SELECT lo, hi FROM {data_table} "
+        "WHERE name_id = (SELECT id FROM names WHERE name = ?) ORDER BY lo",
+        (name,),
+    ):
+        if merged and position[lo] == position[merged[-1][1]] + 1:
+            merged[-1][1] = hi
+        else:
+            merged.append([lo, hi])
+    return [(lo, hi) for lo, hi in merged]

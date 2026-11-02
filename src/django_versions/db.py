@@ -10,17 +10,20 @@ from django_versions.config import DATABASE
 from django_versions.releases import Release
 
 # Bump when the schema changes; an older database is dropped and rebuilt.
-SCHEMA_VERSION = 5
+SCHEMA_VERSION = 6
 
 
-# Most values don't change between patch releases (93% of usage rows match the
-# previous patch), so each *_data row is a range: "name had this value from
-# sort_key lo to hi within one feature release". A new row starts only when the
-# value changes or the name disappears. Ranges never cross feature releases
-# (series_key), because patch releases of different series interleave in time.
+# Each *_data row is a range of scanned releases, in version order: "the name
+# was present (with this default, for global_settings) in every release from
+# sort_key lo to hi". A new row starts only when a name disappears or its
+# default changes, so most names are a single "added in X, removed after Y" row.
+# Ranges cross feature releases: version order is what matters, not release
+# dates, so 3.2.18 sits between 3.2.17 and 4.0.0 even though it shipped later.
+# Because a range covers every scanned release between lo and hi, adding or
+# removing any release re-encodes all ranges (see write_all).
 #
-# The views named after the tables (usage_counts, global_settings, …) expand the
-# ranges back to one row per version, so ad-hoc SQL can ignore all of this.
+# The views (usage, probes, settings_used, global_settings) expand the ranges
+# back to one row per version, so ad-hoc SQL can ignore all of this.
 SCHEMA = """
 CREATE TABLE versions (
     version TEXT PRIMARY KEY,            -- "5.2.0", "5.2.18" or "dev"
@@ -38,7 +41,6 @@ CREATE TABLE versions (
     scanner_hash TEXT NOT NULL,          -- see scanner_hash()
     scanned_at TEXT NOT NULL
 );
-CREATE INDEX versions_series ON versions (series_key, sort_key);
 
 -- Every probe, django.* name and setting name, shared by all tables.
 CREATE TABLE names (
@@ -55,77 +57,58 @@ CREATE TABLE default_values (
 -- django-probe's AST probes, e.g. "probe:queryset_filter".
 CREATE TABLE probe_data (
     name_id INTEGER NOT NULL REFERENCES names,
-    series_key INTEGER NOT NULL,
     lo INTEGER NOT NULL,
     hi INTEGER NOT NULL,
-    count INTEGER NOT NULL,
     PRIMARY KEY (name_id, lo)
 ) WITHOUT ROWID;
 
 -- Resolved django.* names the code uses, e.g. "django.db.models.GeneratedField".
 CREATE TABLE usage_data (
     name_id INTEGER NOT NULL REFERENCES names,
-    series_key INTEGER NOT NULL,
     lo INTEGER NOT NULL,
     hi INTEGER NOT NULL,
-    count INTEGER NOT NULL,
     PRIMARY KEY (name_id, lo)
 ) WITHOUT ROWID;
 
 -- Known setting names assigned in settings-like files, as the scanner reports them.
 CREATE TABLE setting_data (
     name_id INTEGER NOT NULL REFERENCES names,
-    series_key INTEGER NOT NULL,
     lo INTEGER NOT NULL,
     hi INTEGER NOT NULL,
-    count INTEGER NOT NULL,
     PRIMARY KEY (name_id, lo)
 ) WITHOUT ROWID;
 
 -- Every setting defined in django/conf/global_settings.py, with its default.
 CREATE TABLE global_settings_data (
     name_id INTEGER NOT NULL REFERENCES names,
-    series_key INTEGER NOT NULL,
     lo INTEGER NOT NULL,
     hi INTEGER NOT NULL,
     value_id INTEGER NOT NULL REFERENCES default_values,
     PRIMARY KEY (name_id, lo)
 ) WITHOUT ROWID;
 
--- Primary keys serve lookups by name; these (covering) indexes serve lookups by
--- version: series_key = ? AND lo <= sort_key AND hi >= sort_key.
-CREATE INDEX probe_data_version ON probe_data (series_key, lo, hi, count);
-CREATE INDEX usage_data_version ON usage_data (series_key, lo, hi, count);
-CREATE INDEX setting_data_version ON setting_data (series_key, lo, hi, count);
-CREATE INDEX global_settings_data_version
-    ON global_settings_data (series_key, lo, hi, value_id);
-
-CREATE VIEW probe_counts AS
-SELECT v.version, n.name, d.count
+CREATE VIEW probes AS
+SELECT v.version, n.name
 FROM versions v
-JOIN probe_data d
-  ON d.series_key = v.series_key AND d.lo <= v.sort_key AND d.hi >= v.sort_key
+JOIN probe_data d ON v.sort_key BETWEEN d.lo AND d.hi
 JOIN names n ON n.id = d.name_id;
 
-CREATE VIEW usage_counts AS
-SELECT v.version, n.name, d.count
+CREATE VIEW usage AS
+SELECT v.version, n.name
 FROM versions v
-JOIN usage_data d
-  ON d.series_key = v.series_key AND d.lo <= v.sort_key AND d.hi >= v.sort_key
+JOIN usage_data d ON v.sort_key BETWEEN d.lo AND d.hi
 JOIN names n ON n.id = d.name_id;
 
-CREATE VIEW setting_counts AS
-SELECT v.version, n.name, d.count
+CREATE VIEW settings_used AS
+SELECT v.version, n.name
 FROM versions v
-JOIN setting_data d
-  ON d.series_key = v.series_key AND d.lo <= v.sort_key AND d.hi >= v.sort_key
+JOIN setting_data d ON v.sort_key BETWEEN d.lo AND d.hi
 JOIN names n ON n.id = d.name_id;
 
 CREATE VIEW global_settings AS
 SELECT v.version, n.name, dv.value AS default_value
 FROM versions v
-JOIN global_settings_data d
-  ON d.series_key = v.series_key AND d.lo <= v.sort_key AND d.hi >= v.sort_key
+JOIN global_settings_data d ON v.sort_key BETWEEN d.lo AND d.hi
 JOIN names n ON n.id = d.name_id
 JOIN default_values dv ON dv.id = d.value_id;
 """
@@ -134,53 +117,55 @@ JOIN default_values dv ON dv.id = d.value_id;
 # Public table (a view) -> the table that stores it.
 TABLES = {
     "global_settings": "global_settings_data",
-    "setting_counts": "setting_data",
-    "probe_counts": "probe_data",
-    "usage_counts": "usage_data",
+    "settings_used": "setting_data",
+    "probes": "probe_data",
+    "usage": "usage_data",
 }
 
-
-def value_column(table: str) -> str:
-    return "value_id" if table == "global_settings" else "count"
+# Value stored in snapshots for tables that only record presence.
+PRESENT = 0
 
 
 # Patch releases of older series ship after newer feature releases, so a name can
 # land in 3.2.18 before 4.2.0. ``first_version`` is the lowest version number that
-# has it; ``first_feature_release`` is the first x.y.0 (or dev) that has it. A
-# range that includes an x.y.0 release must start there, since x.y.0 is the first
-# release of its series, hence ``lo % 1000 = 0`` (dev's sort_key is 10**9).
+# has it; ``first_feature_release`` is the first x.y.0 (or dev) that has it, found
+# by joining feature releases (sort_key % 1000 = 0; dev is 10**9) into the ranges.
 VIEWS = """
 CREATE VIEW {table}_introduced AS
 WITH spans AS (
-    SELECT name_id,
-           MIN(lo) AS lo,
-           MIN(CASE WHEN lo % 1000 = 0 THEN lo END) AS feature_lo,
-           MAX(hi) AS hi
+    SELECT name_id, MIN(lo) AS lo, MAX(hi) AS hi
     FROM {data}
     GROUP BY name_id
+),
+features AS (
+    SELECT d.name_id, MIN(v.sort_key) AS sort_key
+    FROM {data} d
+    JOIN versions v ON v.sort_key BETWEEN d.lo AND d.hi AND v.sort_key % 1000 = 0
+    GROUP BY d.name_id
 )
 SELECT n.name,
        first.version AS first_version,
        feature.version AS first_feature_release,
        last.version AS last_version,
-       spans.hi < (SELECT MAX(sort_key) FROM versions) AS removed
+       -- The first scanned release after the last one with the name, if any.
+       (SELECT version FROM versions WHERE sort_key > spans.hi
+        ORDER BY sort_key LIMIT 1) AS removed_in
 FROM spans
 JOIN names n ON n.id = spans.name_id
 JOIN versions first ON first.sort_key = spans.lo
-LEFT JOIN versions feature ON feature.sort_key = spans.feature_lo
+LEFT JOIN features ON features.name_id = spans.name_id
+LEFT JOIN versions feature ON feature.sort_key = features.sort_key
 JOIN versions last ON last.sort_key = spans.hi;
 
--- The first patch in each feature release that has the name.
+-- The first patch in each feature release that has the name. SQLite takes the
+-- other columns from the row with MIN(sort_key).
 CREATE VIEW {table}_by_series AS
-WITH firsts AS (
-    SELECT name_id, series_key, MIN(lo) AS lo
-    FROM {data}
-    GROUP BY name_id, series_key
-)
-SELECT n.name, v.series, v.version AS first_version, v.sort_key
-FROM firsts
-JOIN names n ON n.id = firsts.name_id
-JOIN versions v ON v.sort_key = firsts.lo;
+SELECT n.name, v.series, v.version AS first_version, MIN(v.sort_key) AS sort_key
+FROM {data} d
+JOIN versions v ON v.sort_key BETWEEN d.lo AND d.hi
+JOIN names n ON n.id = d.name_id
+-- Grouping by name lets SQLite push a WHERE name = ? filter into the view.
+GROUP BY n.name, v.series_key;
 """
 
 
@@ -233,29 +218,21 @@ class Lookup:
         return self.ids[text]
 
 
-# sort_key -> table -> name_id -> value: one series' data, one snapshot per release.
+# sort_key -> table -> name_id -> value (a default_values id, or PRESENT): one
+# snapshot per scanned release.
 Snapshots = dict[int, dict[str, dict[int, int]]]
 
 
-def load_series(db: sqlite3.Connection, series_key: int) -> Snapshots:
-    """Expand a series' stored ranges back into per-release snapshots."""
-    keys = [
-        key
-        for (key,) in db.execute(
-            "SELECT sort_key FROM versions WHERE series_key = ? ORDER BY sort_key",
-            (series_key,),
-        )
-    ]
+def load_all(db: sqlite3.Connection) -> Snapshots:
+    """Expand every stored range back into per-release snapshots."""
+    keys = [key for (key,) in db.execute("SELECT sort_key FROM versions ORDER BY 1")]
     snapshots: Snapshots = {key: {table: {} for table in TABLES} for key in keys}
     for table, data in TABLES.items():
-        rows = db.execute(
-            f"SELECT name_id, {value_column(table)}, lo, hi FROM {data} "
-            "WHERE series_key = ?",
-            (series_key,),
-        )
-        for name_id, value, lo, hi in rows:
+        value = "value_id" if table == "global_settings" else PRESENT
+        rows = db.execute(f"SELECT name_id, {value}, lo, hi FROM {data}")
+        for name_id, value_id, lo, hi in rows:
             for key in keys[bisect_left(keys, lo) : bisect_right(keys, hi)]:
-                snapshots[key][table][name_id] = value
+                snapshots[key][table][name_id] = value_id
     return snapshots
 
 
@@ -282,29 +259,36 @@ def encode(
     return rows
 
 
-def write_series(db: sqlite3.Connection, series_key: int, snapshots: Snapshots) -> None:
-    """Replace a series' stored ranges with an encoding of ``snapshots``."""
+def write_all(db: sqlite3.Connection, snapshots: Snapshots) -> None:
+    """Replace every stored range with an encoding of ``snapshots``.
+
+    ``snapshots`` must have exactly the releases in ``versions``.
+    """
     ordered = sorted(snapshots)
     for table, data in TABLES.items():
-        db.execute(f"DELETE FROM {data} WHERE series_key = ?", (series_key,))
+        db.execute(f"DELETE FROM {data}")
         rows = encode([(key, snapshots[key][table]) for key in ordered])
-        db.executemany(
-            f"INSERT INTO {data} (name_id, lo, hi, {value_column(table)}, series_key) "
-            "VALUES (?, ?, ?, ?, ?)",
-            [(*row, series_key) for row in rows],
-        )
+        if table == "global_settings":
+            db.executemany(
+                f"INSERT INTO {data} (name_id, lo, hi, value_id) VALUES (?, ?, ?, ?)",
+                rows,
+            )
+        else:
+            db.executemany(
+                f"INSERT INTO {data} (name_id, lo, hi) VALUES (?, ?, ?)",
+                [row[:3] for row in rows],
+            )
 
 
-def save_series(
+def save_releases(
     db: sqlite3.Connection,
+    snapshots: Snapshots,
     results: list[dict],
     names: Lookup,
     default_values: Lookup,
 ) -> None:
-    """Store freshly scanned releases of one series, merged with what's stored."""
-    series_key = results[0]["release"].series_key
+    """Store freshly scanned releases, updating ``snapshots`` (from load_all)."""
     with db:
-        snapshots = load_series(db, series_key)
         for data in results:
             release: Release = data["release"]
             db.execute("DELETE FROM versions WHERE version = ?", (release.version,))
@@ -331,29 +315,28 @@ def save_series(
                 ),
             )
             snapshots[release.sort_key] = {
-                table: {
+                "global_settings": {
                     names[name]: default_values[value]
-                    if table == "global_settings"
-                    else value
-                    for name, value in data[table].items()
-                }
-                for table in TABLES
+                    for name, value in data["global_settings"].items()
+                },
+                **{
+                    table: dict.fromkeys((names[name] for name in data[table]), PRESENT)
+                    for table in TABLES
+                    if table != "global_settings"
+                },
             }
-        write_series(db, series_key, snapshots)
+        write_all(db, snapshots)
 
 
 def delete_versions(db: sqlite3.Connection, versions: list[str]) -> None:
-    """Remove releases, re-encoding each affected series without them."""
-    rows = db.execute(
-        f"SELECT series_key, sort_key, version FROM versions "
-        f"WHERE version IN ({', '.join('?' * len(versions))})",
-        versions,
-    ).fetchall()
+    """Remove releases, re-encoding the ranges without them."""
     with db:
-        for series_key in {row[0] for row in rows}:
-            snapshots = load_series(db, series_key)
-            for key, sort_key, version in rows:
-                if key == series_key:
-                    snapshots.pop(sort_key, None)
-                    db.execute("DELETE FROM versions WHERE version = ?", (version,))
-            write_series(db, series_key, snapshots)
+        snapshots = load_all(db)
+        for sort_key, version in db.execute(
+            f"SELECT sort_key, version FROM versions "
+            f"WHERE version IN ({', '.join('?' * len(versions))})",
+            versions,
+        ).fetchall():
+            snapshots.pop(sort_key, None)
+            db.execute("DELETE FROM versions WHERE version = ?", (version,))
+        write_all(db, snapshots)

@@ -14,8 +14,9 @@ from django_versions.db import (
     Lookup,
     connect,
     delete_versions,
+    load_all,
     prune_lookups,
-    save_series,
+    save_releases,
 )
 from django_versions.releases import Release, git, releases, selected, tag_commits
 
@@ -77,9 +78,12 @@ def scan_series(
                 "commit_date": git("log", "-1", "--format=%cI", cwd=path),
                 "files_scanned": result.files_scanned,
                 "files_skipped": result.files_skipped,
-                "probe_counts": dict(result.patterns),
-                "usage_counts": dict(result.usage),
-                "setting_counts": dict(result.django_settings),
+                # Only whether each name appears matters, not how often.
+                "probes": sorted(k for k, v in result.patterns.items() if v),
+                "usage": sorted(k for k, v in result.usage.items() if v),
+                "settings_used": sorted(
+                    k for k, v in result.django_settings.items() if v
+                ),
                 "global_settings": global_settings(path),
                 "scanner_hash": fingerprint,
             }
@@ -131,13 +135,14 @@ def scan(only: list[str], force: bool) -> None:
     total = sum(len(job[1]) for job in jobs)
     console.print(f"Scanning {total} releases across {len(jobs)} feature releases…")
 
+    snapshots = load_all(db)
     names = Lookup(db, "names", "name")
     default_values = Lookup(db, "default_values", "value")
     with ProcessPoolExecutor() as pool:
         futures = [pool.submit(scan_series, *job, fingerprint) for job in jobs]
         for future in as_completed(futures):
             results = future.result()
-            save_series(db, results, names, default_values)
+            save_releases(db, snapshots, results, names, default_values)
             first, last = results[0]["release"], results[-1]["release"]
             span = (
                 first.version if first is last else f"{first.version} … {last.version}"

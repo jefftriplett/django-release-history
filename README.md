@@ -2,7 +2,8 @@
 
 Scans every Django release since 1.5 (each patch release, plus `main`) with
 [django-probe](../django-probe-git) and stores the results in SQLite, so you can
-see when settings, APIs and probe patterns were added or removed.
+see when settings, APIs and probe patterns were added or removed
+(`just find NAME`).
 
 Run it through the justfile in the parent folder (`just --list`). Data lives in
 the folder you run from, or in `DJANGO_VERSIONS_DATA`:
