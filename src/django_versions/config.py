@@ -17,6 +17,8 @@ ROOT = Path(os.environ.get("DJANGO_VERSIONS_DATA", Path.cwd())).resolve()
 CLONE = ROOT / "django-git"
 REPOS = ROOT / "repos"
 DATABASE = ROOT / "django-versions.sqlite3"
+# One JSON file of scan results per release, so a rebuild needn't rescan.
+CACHE = ROOT / "cache"
 
 
 REMOTE = "git@github.com:django/django.git"

@@ -11,5 +11,6 @@ the folder you run from, or in `DJANGO_VERSIONS_DATA`:
 - `django-git/` – one shared clone of Django
 - `repos/<major.minor>/` – a worktree per feature release
 - `django-versions.sqlite3` – the results
+- `cache/` – one JSON file of scan results per release (`5.2.3.json`), reused when the commit and scanner are unchanged
 
 Known gaps are listed in [ISSUES.md](../ISSUES.md).
