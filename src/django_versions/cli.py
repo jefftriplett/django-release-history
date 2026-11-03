@@ -2,14 +2,15 @@
 
 from __future__ import annotations
 
+import sqlite3
 from typing import Annotated
 
 import typer
 from rich.markup import escape
 from rich.table import Table
 
-from django_versions.config import console
-from django_versions.db import TABLES, connect
+from django_versions.config import DATABASE, console
+from django_versions.db import SCHEMA_VERSION, TABLES, check_integrity, connect
 from django_versions.releases import checkout, releases
 from django_versions.reports import describe_change, resolve_version, spans, values
 from django_versions.scanning import scan
@@ -22,6 +23,28 @@ app = typer.Typer(
 
 
 TableName = typer.Argument(help="global_settings, settings_used, probes or usage")
+
+
+@app.command("check-db")
+def check_db_command() -> None:
+    """Check SQLite and the stored history ranges for corruption."""
+    if not DATABASE.is_file():
+        console.print("[red]Database not found; run `just build` first.[/]")
+        raise typer.Exit(1)
+    db = sqlite3.connect(f"{DATABASE.as_uri()}?mode=ro", uri=True)
+    try:
+        version = db.execute("PRAGMA user_version").fetchone()[0]
+        if version != SCHEMA_VERSION:
+            console.print(f"[red]Expected schema {SCHEMA_VERSION}, found {version}.[/]")
+            raise typer.Exit(1)
+        errors = check_integrity(db)
+    finally:
+        db.close()
+    if errors:
+        for error in errors:
+            console.print(f"[red]{escape(error)}[/]")
+        raise typer.Exit(1)
+    console.print("Database integrity checks passed.")
 
 
 def check_table(table: str) -> str:

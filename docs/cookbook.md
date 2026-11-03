@@ -55,3 +55,34 @@ workspace's `ISSUES.md` before interpreting the result.
 
 These are ideas for future tools, not capabilities currently provided by the
 CLI. API compatibility requires evidence beyond Django's own usage data.
+
+## Use the Python API
+
+The Python API reads the existing SQLite database; it does not bundle or build
+one. Run Python from the workspace after `just build`, using the package's
+project environment, for example `uv run --project django-versions-git python`.
+Alternatively, pass an explicit database path to `History(path=path)`.
+
+```python
+from django_versions import History
+
+with History() as history:
+    # Which scanned 4.2 patches are available?
+    print(history.versions(series="4.2"))
+
+    # A feature release means its .0 patch, just as in the CLI.
+    print(history.contains(name="STORAGES", version="4.2"))
+    print(history.history(name="STORAGES"))  # series -> first scanned patch
+
+    changes = history.diff(old="4.2", new="5.2")
+    print(changes.added)    # name -> default, as Python source text
+    print(changes.removed)
+    print(changes.changed)  # name -> (old default, new default)
+```
+
+Use `history.values(version="5.2", table="global_settings")` to retrieve all names
+and defaults for a release. `contains`, `history`, `values`, and `diff` also
+accept `table="usage"`, `"probes"`, or `"settings_used"`; their values are
+`None` because these tables record presence only. An unknown or unscanned
+version raises `ValueError`. Results describe scanned versions only, and usage
+is not a complete list of public APIs.

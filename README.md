@@ -14,3 +14,27 @@ the folder you run from, or in `DJANGO_VERSIONS_DATA`:
 - `cache/` – one JSON file of scan results per release (`5.2.3.json`), reused when the commit and scanner are unchanged
 
 Known gaps are listed in [ISSUES.md](../ISSUES.md).
+
+## Querying and checking the database
+
+`just db` opens SQLite. The views expand the stored ranges, so queries can use
+version strings and names directly:
+
+```sql
+-- Settings and their defaults in a release.
+SELECT name, default_value FROM global_settings
+WHERE version = '5.2.0' ORDER BY name;
+
+-- First patch in each series that contains a name.
+SELECT series, first_version FROM global_settings_by_series
+WHERE name = 'STORAGES' ORDER BY sort_key;
+
+-- First and last appearances across the scanned releases.
+SELECT * FROM global_settings_introduced WHERE name = 'STORAGES';
+```
+
+The same view names exist for `usage`, `probes`, and `settings_used`.
+`_introduced` summarizes the first and last appearance; use `just find NAME`
+to see separate stretches when a name disappears and reappears. All results
+describe scanned releases only. `just check-db` checks SQLite, foreign keys,
+and range endpoints and overlaps without modifying the database.

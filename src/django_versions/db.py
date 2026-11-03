@@ -188,6 +188,36 @@ def connect() -> sqlite3.Connection:
     return db
 
 
+def check_integrity(db: sqlite3.Connection) -> list[str]:
+    """Check SQLite and the invariants required by the range-based views."""
+    errors = [
+        f"SQLite: {message}"
+        for (message,) in db.execute("PRAGMA integrity_check")
+        if message != "ok"
+    ]
+    errors.extend(
+        f"Foreign key: {row}" for row in db.execute("PRAGMA foreign_key_check")
+    )
+    for data in TABLES.values():
+        invalid = db.execute(
+            f"SELECT COUNT(*) FROM {data} d "
+            "WHERE d.lo > d.hi "
+            "OR NOT EXISTS (SELECT 1 FROM versions WHERE sort_key = d.lo) "
+            "OR NOT EXISTS (SELECT 1 FROM versions WHERE sort_key = d.hi)"
+        ).fetchone()[0]
+        if invalid:
+            errors.append(f"{data}: {invalid} ranges have invalid endpoints")
+        overlaps = db.execute(
+            f"SELECT COUNT(*) FROM (SELECT lo, "
+            f"MAX(hi) OVER (PARTITION BY name_id ORDER BY lo "
+            f"ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING) AS previous_hi "
+            f"FROM {data}) WHERE lo <= previous_hi"
+        ).fetchone()[0]
+        if overlaps:
+            errors.append(f"{data}: {overlaps} overlapping ranges")
+    return errors
+
+
 def prune_lookups(db: sqlite3.Connection) -> None:
     """Delete names and default values no release uses any more."""
     used_by = " AND ".join(

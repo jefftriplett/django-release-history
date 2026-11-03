@@ -5,3 +5,9 @@ Each feature release has one git worktree in ./repos/<major.minor>, shared with
 the ``django-git`` clone. Scanning steps that worktree through each patch tag, so
 the disk cost is one checkout per feature release, not one per patch.
 """
+
+from __future__ import annotations
+
+from django_versions.api import Changes, History
+
+__all__ = ["Changes", "History"]
