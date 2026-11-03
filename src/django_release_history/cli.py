@@ -14,11 +14,11 @@ from django_release_history.db import SCHEMA_VERSION, TABLES, check_integrity, c
 from django_release_history.releases import checkout, releases
 from django_release_history.reports import (
     describe_change,
-    resolve_version,
     spans,
     values,
 )
 from django_release_history.scanning import scan
+from django_release_history.versioning import resolve_version
 
 app = typer.Typer(
     help="Scan every Django release with django-probe and report what changed.",
@@ -127,7 +127,10 @@ def find_command(
     version_key = None
     out = Table("table", "added in", "removed in", "present", title=escape(name))
     if version:
-        version = resolve_version(db, version)
+        try:
+            version = resolve_version(db, version)
+        except ValueError as exc:
+            raise typer.BadParameter(str(exc)) from exc
         version_key = next(key for key, value in label.items() if value == version)
         out.add_column(version)
     for table, data_table in TABLES.items():
@@ -182,7 +185,10 @@ def diff_command(
 ) -> None:
     """What was added, removed or changed between two versions."""
     db = connect()
-    old, new = resolve_version(db, old), resolve_version(db, new)
+    try:
+        old, new = resolve_version(db, old), resolve_version(db, new)
+    except ValueError as exc:
+        raise typer.BadParameter(str(exc)) from exc
     console.rule(f"[bold]Django {old} → {new}")
 
     for table in only or TABLES:

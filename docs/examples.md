@@ -14,7 +14,7 @@ uv run django-release-history history STORAGES
 
 `find` shows continuous stretches and whether the name is present in the
 requested version. `history` shows the first scanned patch in each series.
-`4.2` means `4.2.0`, not the latest 4.2 patch.
+`4.2` means the latest scanned 4.2 patch. Use `4.2.0` for that exact release.
 
 ## Compare releases
 

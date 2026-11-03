@@ -88,7 +88,7 @@ True
 `history` maps each series to the first scanned patch containing the name.
 The diff's `added` and `removed` dictionaries map names to defaults; `changed`
 maps names to `(old default, new default)` tuples. Defaults are strings
-containing Python source text. A feature release such as `4.2` means `4.2.0`.
+containing Python source text. A series such as `4.2` means its latest scanned patch; use `4.2.0` for that exact release.
 
 Use `history.values(version="5.2", table="global_settings")` to retrieve all names
 and defaults for a release. `contains`, `history`, `values`, and `diff` also

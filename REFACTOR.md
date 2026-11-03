@@ -140,7 +140,7 @@ actual builds and representative shell, CLI, and bulk-query workloads.
   alone does not prove an API is unavailable.
 - Results cover scanned releases; skipped files and partial scans can leave gaps.
   Make coverage and skipped-file counts accessible to consumers.
-- `version="4.2"` means `4.2.0`, not the latest patch. `history` reports the
+- `version="4.2"` means the latest scanned 4.2 patch. `history` reports the
   first **scanned** patch in each series. An unscanned version should raise a
   clear error.
 - `diff` compares two endpoints and does not report every intermediate change.

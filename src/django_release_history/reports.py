@@ -5,7 +5,6 @@ from __future__ import annotations
 import ast
 import sqlite3
 
-import typer
 from rich.markup import escape
 
 
@@ -35,17 +34,6 @@ def describe_change(before: str, after: str, short: int = 60) -> str:
     lines = [f"[green]+ {escape(i)}[/]" for i in new_items if i not in old_items]
     lines += [f"[red]- {escape(i)}[/]" for i in old_items if i not in new_items]
     return "\n".join(lines) or "reordered"
-
-
-def resolve_version(db: sqlite3.Connection, value: str) -> str:
-    """Accept 5.2 (meaning 5.2.0), 5.2.18 or dev."""
-    candidates = [value, f"{value}.0"]
-    for candidate in candidates:
-        if db.execute(
-            "SELECT 1 FROM versions WHERE version = ?", (candidate,)
-        ).fetchone():
-            return candidate
-    raise typer.BadParameter(f"{value} hasn't been scanned")
 
 
 def values(db: sqlite3.Connection, table: str, version: str) -> dict[str, object]:

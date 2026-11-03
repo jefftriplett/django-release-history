@@ -40,7 +40,7 @@ You can limit either command to a series, for example `checkout 5.2` or
 ## Explore from the command line
 
 ```sh
-# When was a name present, and is it present in Django 4.2.0?
+# When was a name present, and is it present in the latest scanned Django 4.2 patch?
 uv run django-release-history find STORAGES --version 4.2
 
 # The first scanned patch in each series containing the setting.
@@ -53,7 +53,8 @@ uv run django-release-history diff 4.2 5.2 --table global_settings
 uv run django-release-history check-db
 ```
 
-A version such as `4.2` means **4.2.0**, not the newest 4.2 patch. Use
+A series such as `4.2` means the **latest scanned 4.2 patch**. Specify
+`4.2.0` when you need that exact release. Use
 `uv run django-release-history --help` for all commands.
 
 ## Use the Python API

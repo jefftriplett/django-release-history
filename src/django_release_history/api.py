@@ -8,6 +8,7 @@ from pathlib import Path
 
 from django_release_history.config import DATABASE
 from django_release_history.db import SCHEMA_VERSION, TABLES
+from django_release_history.versioning import resolve_version
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -49,14 +50,6 @@ class History:
             )
         return table
 
-    def _version(self, version: str) -> str:
-        for candidate in (version, f"{version}.0"):
-            if self._db.execute(
-                "SELECT 1 FROM versions WHERE version = ?", (candidate,)
-            ).fetchone():
-                return candidate
-        raise ValueError(f"Version {version!r} has not been scanned")
-
     def versions(self, *, series: str | None = None) -> list[str]:
         """Return scanned versions in version order, optionally in one series."""
         if series is None:
@@ -73,7 +66,7 @@ class History:
     ) -> dict[str, str | None]:
         """Return names and setting defaults (or None for presence-only tables)."""
         table = self._table(table)
-        version = self._version(version)
+        version = resolve_version(self._db, version)
         column = "default_value" if table == "global_settings" else "NULL"
         return dict(
             self._db.execute(
@@ -87,7 +80,7 @@ class History:
     ) -> bool:
         """Whether a name was observed in the specified scanned release."""
         table = self._table(table)
-        version = self._version(version)
+        version = resolve_version(self._db, version)
         return (
             self._db.execute(
                 f"SELECT 1 FROM {table} WHERE version = ? AND name = ?", (version, name)
