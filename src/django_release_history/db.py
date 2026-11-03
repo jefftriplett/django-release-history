@@ -6,8 +6,8 @@ import sqlite3
 from bisect import bisect_left, bisect_right
 from datetime import UTC, datetime
 
-from django_versions.config import DATABASE
-from django_versions.releases import Release
+from django_release_history.config import DATABASE
+from django_release_history.releases import Release
 
 # Bump when the schema changes; an older database is dropped and rebuilt.
 SCHEMA_VERSION = 6

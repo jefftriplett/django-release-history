@@ -1,13 +1,15 @@
 # Examples
 
-Run these commands from the workspace root after `just build`. Results depend on
-which releases were scanned; `just versions` lists tags, not scan coverage.
+Run these commands in a Python project where `django-release-history` is installed,
+with a populated database in the current directory (or set
+`DJANGO_RELEASE_HISTORY_DATA` to its data directory). Results depend on which releases
+were scanned; the `versions` command lists tags, not scan coverage.
 
 ## Find a setting
 
 ```sh
-just find STORAGES --version 4.2
-just history STORAGES
+uv run django-release-history find STORAGES --version 4.2
+uv run django-release-history history STORAGES
 ```
 
 `find` shows continuous stretches and whether the name is present in the
@@ -17,8 +19,8 @@ requested version. `history` shows the first scanned patch in each series.
 ## Compare releases
 
 ```sh
-just diff 4.2 5.2 --table global_settings
-just introduced global_settings
+uv run django-release-history diff 4.2 5.2 --table global_settings
+uv run django-release-history introduced global_settings
 ```
 
 A diff shows additions, removals and changed defaults. `introduced` summarizes
@@ -26,7 +28,7 @@ first and last appearances; it does not show intervening gaps.
 
 ## Query SQLite
 
-Open `just db` and run:
+Open the database with `uv run python -m sqlite3 django-versions.sqlite3` and run:
 
 ```sql
 -- See the exact scanned patches and the number of skipped files.
@@ -45,12 +47,12 @@ WHERE name = 'STORAGES' AND version IN ('4.2.0', '5.2.0');
 ## Refresh specific data
 
 ```sh
-just checkout 5.2
-just scan 5.2
-just rescan 5.2.1
-just check-db
+uv run django-release-history checkout 5.2
+uv run django-release-history scan 5.2
+uv run django-release-history scan --force 5.2.1
+uv run django-release-history check-db
 ```
 
-`scan` reuses valid cached results; `rescan` forces a new scan and refreshes
+`scan` reuses valid cached results; `scan --force` forces a new scan and refreshes
 its cache. Checkout fetches upstream updates. These commands modify the local
 worktrees and database.

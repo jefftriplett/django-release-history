@@ -5,8 +5,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from django_versions import History
-from django_versions.db import SCHEMA, SCHEMA_VERSION, TABLES, VIEWS
+from django_release_history import History
+from django_release_history.db import SCHEMA, SCHEMA_VERSION, TABLES, VIEWS
 
 
 class HistoryTests(unittest.TestCase):

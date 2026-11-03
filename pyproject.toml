@@ -3,17 +3,18 @@ build-backend = "hatchling.build"
 requires = [ "hatchling" ]
 
 [project]
-name = "django-versions"
+name = "django-release-history"
 version = "0.1.0"
 description = "Scan every Django release with django-probe and track when settings and APIs were added."
 readme = "README.md"
 requires-python = ">=3.12"
 dependencies = [
   "django-probe",
+  "fissix",
   "rich",
   "typer",
 ]
-scripts.django-versions = "django_versions.cli:app"
+scripts.django-release-history = "django_release_history.cli:app"
 
 [tool.uv.sources]
 django-probe = { path = "../django-probe-git", editable = true }
@@ -21,5 +22,5 @@ django-probe = { path = "../django-probe-git", editable = true }
 [tool.ruff]
 lint.select = [ "B", "C4", "E", "F", "I", "SIM", "UP", "W" ]
 lint.ignore = [ "E501" ]
-lint.isort.known-first-party = [ "django_versions" ]
+lint.isort.known-first-party = [ "django_release_history" ]
 lint.isort.required-imports = [ "from __future__ import annotations" ]

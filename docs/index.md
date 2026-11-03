@@ -1,26 +1,27 @@
-# django-versions
+# django-release-history
 
-Django evolves across feature and patch releases. django-versions scans Django
-releases since 1.5 and stores observations in SQLite so you can investigate
+Django evolves across feature and patch releases. django-release-history scans Django
+releases since 1.0 and stores observations in SQLite so you can investigate
 when settings and names appeared, disappeared, or changed.
 
 ## Get started
 
-Run commands from the workspace directory containing the `justfile`. You need
-`just`, `uv`, Git, and access to the Django Git repository. The package uses the
-adjacent `django-probe-git` checkout as an editable dependency.
+Run these commands in a Python project where `django-release-history` is installed.
+You need `uv`, Git, and access to the Django Git repository.
 
 ```sh
-just build
-just find STORAGES --version 4.2
-just history STORAGES
-just diff 4.2 5.2 --table global_settings
+uv run django-release-history checkout
+uv run django-release-history scan
+uv run django-release-history find STORAGES --version 4.2
+uv run django-release-history history STORAGES
+uv run django-release-history diff 4.2 5.2 --table global_settings
 ```
 
-`just build` fetches Django, updates worktrees and scans releases that changed.
+`checkout` fetches Django and updates worktrees; `scan` scans releases that changed.
 The first build can take several minutes. The database, clone, worktrees and
-scan cache live in the current workspace, or under `DJANGO_VERSIONS_DATA`.
-Use `just --list` for all commands and `just check-db` to check the database.
+scan cache live in the current directory, or under `DJANGO_RELEASE_HISTORY_DATA`.
+Use `uv run django-release-history --help` for all commands and
+`uv run django-release-history check-db` to check the database.
 
 ## What the data means
 
@@ -33,7 +34,8 @@ Use `just --list` for all commands and `just check-db` to check the database.
 - `probes` records patterns found by django-probe, not individual occurrences.
 
 Results describe scanned releases, not necessarily every published version.
-Known parser gaps can leave some files unscanned. See `ISSUES.md` in the
+For Django 1.0–1.4, Python 2 syntax is converted before scanning; this can
+affect probe results. Known parser gaps can leave some files unscanned. See `ISSUES.md` in the
 workspace for details. Version order, rather than release date, determines
 history: a late patch of 3.2 still sorts before 4.0.
 

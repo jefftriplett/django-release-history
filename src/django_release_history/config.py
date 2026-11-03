@@ -1,4 +1,4 @@
-"""Paths and constants. Data lives in DJANGO_VERSIONS_DATA, or the current directory."""
+"""Paths and constants for the scan data directory."""
 
 from __future__ import annotations
 
@@ -13,7 +13,12 @@ console = Console()
 
 # Where the shared clone, the ./repos worktrees and the database live. The
 # justfile runs from the workspace folder, so the current directory is the default.
-ROOT = Path(os.environ.get("DJANGO_VERSIONS_DATA", Path.cwd())).resolve()
+ROOT = Path(
+    os.environ.get(
+        "DJANGO_RELEASE_HISTORY_DATA",
+        os.environ.get("DJANGO_VERSIONS_DATA", Path.cwd()),
+    )
+).resolve()
 CLONE = ROOT / "django-git"
 REPOS = ROOT / "repos"
 DATABASE = ROOT / "django-versions.sqlite3"
@@ -24,7 +29,7 @@ CACHE = ROOT / "cache"
 REMOTE = "git@github.com:django/django.git"
 
 
-OLDEST = (1, 5)
+OLDEST = (1, 0)
 
 
 DEV = "dev"

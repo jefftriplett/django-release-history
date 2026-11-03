@@ -8,10 +8,17 @@ import inspect
 import json
 import warnings
 from concurrent.futures import ProcessPoolExecutor, as_completed
+from functools import lru_cache
+from importlib.metadata import version
 from pathlib import Path
+from tokenize import TokenError
 
-from django_versions.config import CACHE, REPOS, console
-from django_versions.db import (
+from django_probe.scan import ast_parse as parse_python
+from fissix.pgen2.parse import ParseError
+from fissix.refactor import RefactoringTool
+
+from django_release_history.config import CACHE, REPOS, console
+from django_release_history.db import (
     Lookup,
     connect,
     delete_versions,
@@ -19,7 +26,13 @@ from django_versions.db import (
     prune_lookups,
     save_releases,
 )
-from django_versions.releases import Release, git, releases, selected, tag_commits
+from django_release_history.releases import (
+    Release,
+    git,
+    releases,
+    selected,
+    tag_commits,
+)
 
 
 def scanner_hash() -> str:
@@ -33,8 +46,9 @@ def scanner_hash() -> str:
 
     package = Path(django_probe.__file__).parent
     digest = hashlib.sha256()
-    for func in (global_settings, scan_series):
+    for func in (global_settings, legacy_refactorer, legacy_ast_parse, scan_series):
         digest.update(inspect.getsource(func).encode())
+    digest.update(version("fissix").encode())
     for path in sorted(package.rglob("*")):
         if path.suffix in {".py", ".json"}:
             digest.update(str(path.relative_to(package)).encode())
@@ -59,6 +73,38 @@ def global_settings(checkout_path: Path) -> dict[str, str]:
             if isinstance(target, ast.Name) and target.id.isupper():
                 found[target.id] = ast.unparse(value)
     return found
+
+
+@lru_cache(maxsize=1)
+def legacy_refactorer() -> RefactoringTool:
+    fixers = (
+        "print",
+        "except",
+        "raise",
+        "exec",
+        "numliterals",
+        "ne",
+        "repr",
+        "tuple_params",
+        "unicode",
+    )
+    return RefactoringTool([f"fissix.fixes.fix_{name}" for name in fixers])
+
+
+def legacy_ast_parse(source: str) -> ast.Module:
+    """Parse Python 2 syntax after applying syntax-oriented conversion fixers."""
+    try:
+        return parse_python(source)
+    except SyntaxError as original:
+        try:
+            converted = str(
+                legacy_refactorer().refactor_string(
+                    source.rstrip("\n") + "\n", "<source>"
+                )
+            )
+            return parse_python(converted)
+        except (ParseError, TokenError, SyntaxError, ValueError):
+            raise original from None
 
 
 # Keys of a scan result saved in the cache; "release" is rebuilt on load.
@@ -109,13 +155,20 @@ def scan_series(
     series: str, pending: list[Release], newest: str, fingerprint: str
 ) -> list[dict]:
     """Step one worktree through its pending releases. Runs in a worker process."""
-    from django_probe.scan import scan_path
+    import django_probe.scan as probe_scan
 
     path = REPOS / series
     results = []
     for release in pending:
         git("checkout", "--quiet", "--force", "--detach", release.tag, cwd=path)
-        result = scan_path(path)
+        original_parse = probe_scan.ast_parse
+        if release.major == 1 and release.minor < 5:
+            # The probe expects Python 3 AST nodes; convert legacy syntax first.
+            probe_scan.ast_parse = legacy_ast_parse
+        try:
+            result = probe_scan.scan_path(path)
+        finally:
+            probe_scan.ast_parse = original_parse
         results.append(
             {
                 "release": release,

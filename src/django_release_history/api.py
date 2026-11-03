@@ -1,4 +1,4 @@
-"""Read-only Python access to a scanned django-versions database."""
+"""Read-only Python access to a scanned django-release-history database."""
 
 from __future__ import annotations
 
@@ -6,8 +6,8 @@ import sqlite3
 from dataclasses import dataclass
 from pathlib import Path
 
-from django_versions.config import DATABASE
-from django_versions.db import SCHEMA_VERSION, TABLES
+from django_release_history.config import DATABASE
+from django_release_history.db import SCHEMA_VERSION, TABLES
 
 
 @dataclass(frozen=True, kw_only=True)

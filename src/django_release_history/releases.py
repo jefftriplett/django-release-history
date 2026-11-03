@@ -6,7 +6,7 @@ import subprocess
 from dataclasses import dataclass
 from pathlib import Path
 
-from django_versions.config import (
+from django_release_history.config import (
     CLONE,
     DEV,
     DEV_REF,
@@ -46,7 +46,7 @@ def git(*args: str, cwd: Path = CLONE) -> str:
 
 
 def releases() -> dict[str, list[Release]]:
-    """Every final release since 1.5, grouped by feature release, plus dev."""
+    """Every final release since 1.0, grouped by feature release, plus dev."""
     by_series: dict[str, list[Release]] = {}
     for tag in git("tag", "--list").splitlines():
         match = FINAL_TAG.match(tag)

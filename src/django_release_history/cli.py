@@ -1,4 +1,4 @@
-"""The django-versions command line."""
+"""The django-release-history command line."""
 
 from __future__ import annotations
 
@@ -9,11 +9,16 @@ import typer
 from rich.markup import escape
 from rich.table import Table
 
-from django_versions.config import DATABASE, console
-from django_versions.db import SCHEMA_VERSION, TABLES, check_integrity, connect
-from django_versions.releases import checkout, releases
-from django_versions.reports import describe_change, resolve_version, spans, values
-from django_versions.scanning import scan
+from django_release_history.config import DATABASE, console
+from django_release_history.db import SCHEMA_VERSION, TABLES, check_integrity, connect
+from django_release_history.releases import checkout, releases
+from django_release_history.reports import (
+    describe_change,
+    resolve_version,
+    spans,
+    values,
+)
+from django_release_history.scanning import scan
 
 app = typer.Typer(
     help="Scan every Django release with django-probe and report what changed.",
