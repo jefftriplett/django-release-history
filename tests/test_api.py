@@ -14,6 +14,11 @@ from django_release_history.db import SCHEMA, SCHEMA_VERSION, TABLES, VIEWS
 
 
 class HistoryTests(unittest.TestCase):
+    def connection(self):
+        db = sqlite3.connect(self.path)
+        self.addCleanup(db.close)
+        return db
+
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
@@ -80,7 +85,7 @@ class HistoryTests(unittest.TestCase):
     def test_cli_resolves_latest_patch(self):
         with patch(
             "django_release_history.cli.connect",
-            side_effect=lambda: sqlite3.connect(self.path),
+            side_effect=self.connection,
         ):
             result = CliRunner().invoke(
                 app, ["diff", "4.2.0", "4.2", "--table", "global_settings"]
@@ -88,6 +93,39 @@ class HistoryTests(unittest.TestCase):
             self.assertEqual(result.exit_code, 0, result.output)
             self.assertIn("4.2.0 → 4.2.1", result.output)
             self.assertIn("NEW", result.output)
+
+    def test_numeric_version_order_and_latest_patch(self):
+        db = sqlite3.connect(self.path)
+        for version, series, minor, patch_number in (
+            ("4.2.10", "4.2", 2, 10),
+            ("4.1.1", "4.1", 1, 1),
+            ("4.2.9", "4.2", 2, 9),
+        ):
+            key = 4_000_000 + minor * 1000 + patch_number
+            db.execute(
+                "INSERT INTO versions VALUES (?, ?, ?, 4, ?, ?, ?, ?, '', '', 0, 0, '', '')",
+                (version, series, key // 1000, minor, patch_number, key, version),
+            )
+        db.commit()
+        db.close()
+
+        with History(path=self.path) as history:
+            self.assertEqual(
+                history.versions(),
+                ["4.1.1", "4.2.0", "4.2.1", "4.2.9", "4.2.10"],
+            )
+            self.assertEqual(
+                history.values(version="4.2"), history.values(version="4.2.10")
+            )
+        with patch(
+            "django_release_history.cli.connect",
+            side_effect=self.connection,
+        ):
+            result = CliRunner().invoke(
+                app, ["diff", "4.1.1", "4.2", "--table", "global_settings"]
+            )
+            self.assertEqual(result.exit_code, 0, result.output)
+            self.assertIn("4.1.1 → 4.2.10", result.output)
 
     def test_missing_database_is_not_created(self):
         missing = self.path.parent / "missing.sqlite3"
