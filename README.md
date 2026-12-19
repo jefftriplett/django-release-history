@@ -51,7 +51,21 @@ uv run django-release-history diff 4.2 5.2 --table global_settings
 
 # Check SQLite integrity and the stored version ranges.
 uv run django-release-history check-db
+
+# List each feature release and its patch tags.
+uv run django-release-history versions
+
+# The first version each name appears in, and the version that removed it.
+# Choose from global_settings (the default), settings_used, probes, or usage.
+uv run django-release-history introduced usage
+
+# Rescan a release even when its commit and scanner are unchanged.
+uv run django-release-history scan 4.2.10 --force
 ```
+
+A scan reuses a release's cached result only while both its commit and the
+scanner fingerprint match. Changing django-probe or the scanning code changes the
+fingerprint, so the next `scan` rescans every release.
 
 A series such as `4.2` means the **latest scanned 4.2 patch**. Specify
 `4.2.0` when you need that exact release. Use
@@ -76,6 +90,35 @@ True
 
 The ellipsis abbreviates the result. Default values are strings containing
 Python source text. Pass `path=` to `History` to open a particular database.
+
+`History` also works as a context manager. `versions()` lists scanned releases
+in version order, and `values()` returns every name in one release:
+
+```pycon
+>>> with History() as history:
+...     history.versions(series="5.2")[:3]
+...     history.values(version="5.2")["STORAGES"]
+...
+['5.2.0', '5.2.1', '5.2.2']
+"{'default': {'BACKEND': 'django.core.files.storage.FileSystemStorage'}, 'staticfiles': {'BACKEND': 'django.contrib.staticfiles.storage.StaticFilesStorage'}}"
+```
+
+Every method except `versions()` takes `table=`, which defaults to
+`global_settings`. Pass `settings_used`, `probes`, or `usage` to query another
+dataset. Those tables record only whether a name is present, so their values
+are `None`:
+
+```pycon
+>>> with History() as history:
+...     history.contains(name="django.utils.six", version="2.2", table="usage")
+...     history.contains(name="django.utils.six", version="3.0", table="usage")
+...     changes = history.diff(old="5.2", new="6.0", table="usage")
+...     changes.added["django.conf.settings.SECURE_CSP"] is None
+...
+True
+False
+True
+```
 
 ## Understand the data
 
